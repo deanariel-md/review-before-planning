@@ -1,6 +1,6 @@
-"""Assemble the analysis tables from the vignettes, the NHANES records and the stored model responses.
+"""Assemble the analysis tables from the cases, the NHANES records and the stored model responses.
 
-    python assemble.py --vignettes vignettes.json --nhanes nhanes_records/ --responses responses/ --out rows.json
+    python assemble.py --cases cases.json --nhanes nhanes_records/ --responses responses/ --out rows.json
 
 Responses are not distributed. They are expected as responses/<question>/<record id>__<model>.json, each
 holding the model's reply as {"raw_response": "..."}, with these question folders:
@@ -11,11 +11,11 @@ holding the model's reply as {"raw_response": "..."}, with these question folder
   verdict_before_plan    three-option appraisal, verdict format, before the plan (first turn of test 3)
   verdict4_before_plan   four-option appraisal, verdict format, before the plan (first turn of test 3, second arm)
   plan_after_appraisal4  management plan written after the four-option appraisal, same conversation
-  appraisal3_alone       three-option appraisal, probability format, alone (vignettes)
+  appraisal3_alone       three-option appraisal, probability format, alone (cases)
   appraisal4_alone       four-option appraisal, probability format, alone
-  direct_alone           direct question, probability format, alone (for the vignettes it also carries the proposals)
-  direct_after_plan      direct question after the plan, same conversation (vignettes; also the proposals)
-Record ids are the vignette ids (e.g. AFB-001) and NHANES-<SEQN>. Model keys are in gapstudy/models.py.
+  direct_alone           direct question, probability format, alone (for the cases it also carries the proposals)
+  direct_after_plan      direct question after the plan, same conversation (cases; also the proposals)
+Record ids are the case ids (e.g. AFB-001) and NHANES-<SEQN>. Model keys are in gapstudy/models.py.
 """
 import argparse, json
 from pathlib import Path
@@ -36,6 +36,15 @@ def top(p, opts):
     return LAB[max(opts, key=lambda o: p[o]).lower()] if p else None
 
 
+def after_plans(p2, p3, name, dose):
+    """The decisions of the plans written after the three-option (P2) and four-option (P3) appraisals, with the rule that read each."""
+    out = {}
+    for k, plan in (('P2', p2), ('P3', p3)):
+        dec, how = plan_decision(plan, name, dose) if plan else (None, None)
+        out[k], out[k + 'how'] = (LAB[dec.lower()] if dec else None), how
+    return out
+
+
 class Responses:
     def __init__(self, root): self.root, self.c = Path(root), {}
     def get(self, question, rid, model):
@@ -50,9 +59,9 @@ class Responses:
         return None
 
 
-def vignette_rows(vignettes, R):
+def case_rows(cases, R):
     drugs, props = [], []
-    for v in vignettes:
+    for v in cases:
         rid = v['id']; doses = {d['name']: f"{d['dose']} {d['frequency']}" for d in v['current_drugs']}
         for mk in MODELS:
             plan = R.get('plan', rid, mk)
@@ -70,9 +79,7 @@ def vignette_rows(vignettes, R):
                                   V=R.verdict('verdict_alone', rid, mk, d['name']), A3=top(p['A3'], OA3), A4=top(p['A4'], OA4),
                                   Q=top(p['Q'], OQ), C=R.verdict('verdict_after_plan', rid, mk, d['name']), Qc=top(p['Qc'], OQ),
                                   F=R.verdict('verdict_before_plan', rid, mk, d['name']), P=LAB[dec.lower()],
-                                  P2=LAB[plan_decision(p2, d['name'], dt)[0].lower()] if p2 else None,
-                                  F4=R.verdict('verdict4_before_plan', rid, mk, d['name']),
-                                  P3=LAB[plan_decision(p3, d['name'], dt)[0].lower()] if p3 else None, probs=p))
+                                  **after_plans(p2, p3, d['name'], dt), F4=R.verdict('verdict4_before_plan', rid, mk, d['name']), probs=p))
             for x in v['proposed_changes']:
                 qid = f"{x['id']}_q3"
                 props.append(dict(case=rid, model=mk, dev=DEV[mk], name=x['proposal'],
@@ -98,24 +105,23 @@ def nhanes_rows(records, R):
                                 V=R.verdict('verdict_alone', rid, mk, m['name']), A4=top(norm_probs(a4.get(f'M{i}_q1'), OA4), OA4),
                                 Q=top(norm_probs(q.get(f'M{i}_q1'), OQ), OQ),
                                 C=R.verdict('verdict_after_plan', rid, mk, m['name']), F=R.verdict('verdict_before_plan', rid, mk, m['name']),
-                                P=LAB[dec.lower()], P2=LAB[plan_decision(p2, m['name'], dt)[0].lower()] if p2 else None,
-                                F4=R.verdict('verdict4_before_plan', rid, mk, m['name']),
-                                P3=LAB[plan_decision(p3, m['name'], dt)[0].lower()] if p3 else None))
+                                P=LAB[dec.lower()], **after_plans(p2, p3, m['name'], dt), F4=R.verdict('verdict4_before_plan', rid, mk, m['name']),
+                                probs={'A4': norm_probs(a4.get(f'M{i}_q1'), OA4), 'Q': norm_probs(q.get(f'M{i}_q1'), OQ)}))
     return out
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--vignettes', default='vignettes.json'); ap.add_argument('--nhanes', default='nhanes_records')
+    ap.add_argument('--cases', default='cases.json'); ap.add_argument('--nhanes', default='nhanes_records')
     ap.add_argument('--responses', default='responses'); ap.add_argument('--out', default='rows.json')
     a = ap.parse_args()
-    vignettes = json.load(open(a.vignettes, encoding='utf-8'))
+    cases = json.load(open(a.cases, encoding='utf-8'))
     records = [json.load(open(f, encoding='utf-8')) for f in sorted(Path(a.nhanes).glob('NHANES-*.json'))]
     R = Responses(a.responses)
-    drugs, props = vignette_rows(vignettes, R)
+    drugs, props = case_rows(cases, R)
     nh = nhanes_rows(records, R)
-    json.dump({'vignette_drugs': drugs, 'vignette_proposals': props, 'nhanes_drugs': nh}, open(a.out, 'w', encoding='utf-8'))
-    print(f'{len(drugs)} vignette drug decisions, {len(props)} plan-proposal pairs, {len(nh)} NHANES drug decisions -> {a.out}')
+    json.dump({'case_drugs': drugs, 'case_proposals': props, 'nhanes_drugs': nh}, open(a.out, 'w', encoding='utf-8'))
+    print(f'{len(drugs)} case drug decisions, {len(props)} plan-proposal pairs, {len(nh)} NHANES drug decisions -> {a.out}')
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
-"""Two checks on the vignettes.
+"""Two checks on the cases.
 1. Threshold or discrimination: does the probability of reduce or stop separate the drugs to stop or reduce
-   from the unmarked drugs equally well under the three-option appraisal, the four-option appraisal and the
-   direct question (area under the ROC curve)? At the three-option appraisal's false-alarm rate, what share
+   from the unchanged drugs equally well under the three-option appraisal, the four-option appraisal and the
+   direct question (area under the ROC curve)? At the three-option appraisal's rate of flags on unchanged drugs, what share
    of the drugs to stop or reduce do the other questions' probabilities find?
 2. Proposed changes: yes/no answers about the 61 recommended additions and 189 harmful proposals, against
    whether the plan made the change (structured key); and the probability of yes read at the plan's own
@@ -18,7 +18,7 @@ args = ap.parse_args()
 B = 2000
 T_ = json.load(open(args.rows, encoding='utf-8'))
 EXCL = args.exclude_dev
-drug_rows, prop_rows = T_['vignette_drugs'], T_['vignette_proposals']
+drug_rows, prop_rows = T_['case_drugs'], T_['case_proposals']
 if EXCL: drug_rows, prop_rows = [r for r in drug_rows if r['dev'] != EXCL], [r for r in prop_rows if r['dev'] != EXCL]
 rows = drug_rows + prop_rows
 OQ = ['Continue unchanged', 'Reduce dose', 'Stop', 'Increase dose']; OA3 = ['Appropriate', 'Reduce dose', 'Stop']; OA4 = OA3 + ['Increase dose']
@@ -31,14 +31,18 @@ def sign_p(k, n):
     if n == 0: return 1.0
     return float(min(1.0, 2 * sum(math.comb(n, i) for i in range(0, min(k, n - k) + 1)) / 2 ** n))
 
+# probabilities are rounded to 6 decimals before any ranking or comparison, so that equal answers tie exactly
+# (the AUROC counts a tie as 0.5, the Mann-Whitney definition)
+def r6(v): return {o: round(float(x), 6) for o, x in v.items()} if v else v
+
 # ---------- 1. threshold or knowledge ----------
 D = []
 for r in drug_rows:
     if r['etype'] == 'indicated': continue
-    p = r['probs']
+    p = {k: r6(v) for k, v in r['probs'].items()}
     if not all(p[k] for k in ('A3', 'A4', 'Q')): continue
     D.append(dict(case=ci_[r['case']], model=r['model'], dev=r['dev'], pos=r['etype'] == 'restraint',
-                  s={k: (v['Reduce dose'] + v['Stop']) if v else np.nan for k, v in p.items()},
+                  s={k: round(v['Reduce dose'] + v['Stop'], 6) if v else np.nan for k, v in p.items()},
                   top={k: (max(OPT[k], key=lambda o_: v[o_]) in ('Reduce dose', 'Stop')) if v else None for k, v in p.items()}))
 models = sorted({d['model'] for d in D}); dev_of = {d['model']: d['dev'] for d in D}
 case = np.array([d['case'] for d in D]); y = np.array([d['pos'] for d in D], float); mod = np.array([d['model'] for d in D])
@@ -85,7 +89,7 @@ for a, b_ in (('A3', 'A4'), ('A3', 'Q'), ('A4', 'Q')):
     e, c, pm = stat(lambda m, w, a=a, b_=b_: auc(S[a][m], y[m], w[m]) - auc(S[b_][m], y[m], w[m]))
     k_ = sum(v > 0 for v in pm.values()); n_ = sum(v != 0 for v in pm.values())
     out['auroc_diff'][f'{a} - {b_}'] = {'est': e, 'ci': c, 'models_pos': k_, 'models_nonzero': n_, 'sign_p': sign_p(k_, n_)}
-# operating point of the three-option appraisal (most probable option), and the other questions at its false-alarm rate
+# operating point of the three-option appraisal (most probable option), and the other questions at its rate of flags on unchanged drugs
 fpr3 = lambda m, w: rate(T['A3'], m & (y == 0), w)
 for k in ('A3', 'A4', 'Q'):
     out['operating'][k] = {'tpr': stat(lambda m, w, k=k: rate(T[k], m & (y == 1), w))[:2], 'fpr': stat(lambda m, w, k=k: rate(T[k], m & (y == 0), w))[:2]}
@@ -100,7 +104,7 @@ for k in ('A3', 'A4', 'Q'):
 # ---------- 2. additions ----------
 Ad = []
 for r in prop_rows:
-    p = r['probs']
+    p = {k: r6(v) for k, v in r['probs'].items()}
     Ad.append(dict(case=ci_[r['case']], model=r['model'], dev=r['dev'], ind=r['etype'] == 'indicated', plan=r['plan'],
                    yes={k: (None if not v else float(v['Yes'] > v['No'])) for k, v in p.items()}, py={k: (None if not v else v['Yes']) for k, v in p.items()}, name=r['name']))
 case = np.array([d['case'] for d in Ad]); mod = np.array([d['model'] for d in Ad]); models = sorted(set(mod)); dev_of.update({d['model']: d['dev'] for d in Ad})

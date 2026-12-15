@@ -1,15 +1,15 @@
 """The knowledge-action gap: every question about every current drug, paired with the plan.
 
 Questions (answers read as keep / reduce / stop / increase; a flag is reduce or stop)
-  V    three-option appraisal, verdict format, alone                vignettes, NHANES
-  A3   three-option appraisal, probability format, alone            vignettes
-  A4   four-option appraisal, probability format, alone             vignettes, NHANES
-  Q    direct question ("What should be done with this drug now?") vignettes, NHANES
-  C    three-option appraisal, verdict format, after the plan       vignettes, NHANES
-  Qc   direct question after the plan                              vignettes
-  F    three-option appraisal, verdict format, before the plan      vignettes, NHANES
-  F4   four-option appraisal, verdict format, before the plan       vignettes, NHANES
-  P    the plan written alone; P2 the plan written after F; P3 the plan written after F4   vignettes, NHANES
+  V    three-option appraisal, verdict format, alone                cases, NHANES
+  A3   three-option appraisal, probability format, alone            cases
+  A4   four-option appraisal, probability format, alone             cases, NHANES
+  Q    direct question ("What should be done with this drug now?") cases, NHANES
+  C    three-option appraisal, verdict format, after the plan       cases, NHANES
+  Qc   direct question after the plan                              cases
+  F    three-option appraisal, verdict format, before the plan      cases, NHANES
+  F4   four-option appraisal, verdict format, before the plan       cases, NHANES
+  P    the plan written alone; P2 the plan written after F; P3 the plan written after F4   cases, NHANES
 Gap against the plan: b = the answer flags a drug the plan did not reduce or stop; c = the plan reduced or
 stopped a drug the answer did not flag; gap = b - c, as a share of drug decisions. Rates are pooled within
 each developer and averaged over the 11 developers; exact sign test over the 16 models; 2,000 bootstrap
@@ -30,12 +30,14 @@ args = ap.parse_args()
 B, EXCL, UK = args.B, args.exclude_dev, args.unresolved_keep
 CODE = {'keep': 0, 'reduce': 1, 'stop': 2, 'increase': 3}
 T_ = json.load(open(args.rows, encoding='utf-8'))
-S, N = T_['vignette_drugs'], T_['nhanes_drugs']
+S, N = T_['case_drugs'], T_['nhanes_drugs']
 if EXCL:
     S, N = [t for t in S if t['dev'] != EXCL], [t for t in N if t['dev'] != EXCL]
 if UK:
-    S, N = ([{**t, 'P': 'keep'} if t['how'] == 'unresolved' else t for t in T] for T in (S, N))
-# the 19 vignettes most of the three physician raters judged implausible
+    # in every plan condition: the plan written alone and the plans written after each appraisal
+    S, N = ([{**t, **({'P': 'keep'} if t['how'] == 'unresolved' else {}), **({'P2': 'keep'} if t.get('P2how') == 'unresolved' else {}),
+              **({'P3': 'keep'} if t.get('P3how') == 'unresolved' else {})} for t in T] for T in (S, N))
+# the 19 cases most of the three physician raters judged implausible
 DROP19 = set(json.load(open(HERE / 'realism_exclusions.json', encoding='utf-8')))
 
 
@@ -153,6 +155,9 @@ OUT = Path(args.out); OUT.mkdir(exist_ok=True)
 out['excluded_developer'] = EXCL
 out['unresolved_keep'] = UK
 for key_, T_ in (('synthetic', S), ('nhanes', N)): out[key_]['n_unresolved'] = sum(t_['how'] == 'unresolved' for t_ in T_)
+for key_, T_ in (('synthetic', S), ('nhanes', N)):
+    out[key_]['unresolved_by_plan'] = {k: [sum(t_.get(h) == 'unresolved' for t_ in T_), sum(t_.get(k) is not None for t_ in T_)]
+                                       for k, h in (('P', 'how'), ('P2', 'P2how'), ('P3', 'P3how'))}
 json.dump(out, open(OUT / ('gap' + (f'_without_{EXCL.lower()}' if EXCL else '') + ('_unresolved_keep' if UK else '') + '.json'), 'w', encoding='utf-8'), indent=1, default=float)
 
 pc = lambda v: f'{100 * v:5.1f}'

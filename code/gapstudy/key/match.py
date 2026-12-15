@@ -124,6 +124,6 @@ def cur_dose(pat, tgt, doses):
     return next((d for n, d in doses.items() if rx(pat, n) or n.lower() in tgt.lower()), '')
 
 
-def plan_made(vignette_id, proposal_id, plan, doses):
+def plan_made(case_id, proposal_id, plan, doses):
     """True if the plan made the proposed change. doses: {current drug name: 'dose frequency'}."""
-    return ev(RULES[(vignette_id, proposal_id)], plan.get('actions') or [], doses) is not None
+    return ev(RULES[(case_id, proposal_id)], plan.get('actions') or [], doses) is not None
